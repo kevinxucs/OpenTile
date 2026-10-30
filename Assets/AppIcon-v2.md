@@ -1,0 +1,7 @@
+# OpenTile icon — four-tile design
+
+`AppIcon-v2.png` is the final opaque square master for this alternate design. Three light window panes and one offset blue pane suggest arranging a window into an open grid corner. Generated with the built-in image generation tool. The existing bundled icon remains in `AppIcon.png`.
+
+## Final prompt
+
+Use case: logo-brand. Asset type: final square PNG application icon for OpenTile, a window tiling utility. Create one beautifully balanced minimal icon, 1024 by 1024, full-bleed opaque canvas. The entire canvas, including every corner, is a smooth deep midnight-blue field with a very restrained tonal gradient. Center four large rounded-square window panes in a simple two-by-two grid. Three panes are warm white. The upper-right pane is vivid cyan-blue and is shifted slightly upward and right, opening the grid corner and suggesting precise window placement. Very generous even spacing, strong silhouette, ample outer padding. Crisp, mostly flat vector-like shapes, with only the faintest soft internal material shading. Refined native-app design, extremely legible at small sizes. Absolutely no transparent areas, no black cutout background, no outer border or frame, no separate icon tile sitting on another background, no irregular texture, no flecks, no extruded 3D, no heavy gloss, no letters, no text, no mockup, no arrows, no cursor, no watermark. Just the four-pane mark on the full-bleed navy square.
