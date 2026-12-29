@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import XCTest
 import OpenTileCore
 @testable import OpenTileApp
@@ -7,13 +8,32 @@ private final class UnavailableWindowDriver: WindowDriver {
     override func capture() throws { throw ConfigError.invalid("No accessible test window.") }
 }
 
+private final class RecordingWindowDriver: WindowDriver {
+    var captures = 0
+    var placedFrame: CGRect?
+
+    override func capture() throws {
+        captures += 1
+        let app = NSRunningApplication.current
+        target = ManagedWindow(element: AXUIElementCreateApplication(app.processIdentifier), app: app)
+    }
+
+    override func screen() -> NSScreen? { NSScreen.screens.first }
+    override func frame() -> CGRect? { placedFrame }
+
+    override func apply(_ frame: CGRect) throws -> CGRect {
+        placedFrame = frame
+        return frame
+    }
+}
+
 @MainActor
 final class PanelTests: XCTestCase {
-    private func controller() throws -> AppController {
+    private func controller(driver: WindowDriver = UnavailableWindowDriver()) throws -> AppController {
         let application = NSApplication.shared
         configureBackgroundApplication(application)
         guard !NSScreen.screens.isEmpty else { throw XCTSkip("Panel checks require a macOS display session.") }
-        let controller = AppController(driver:UnavailableWindowDriver())
+        let controller = AppController(driver: driver)
         controller.config.animations = false
         controller.config.rows = 9; controller.config.columns = 9; controller.config.resetGrid = true
         return controller
@@ -42,8 +62,30 @@ final class PanelTests: XCTestCase {
         let app = try controller(); defer { app.dismiss() }
         app.toggle()
         let escape = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:app.panels[0].windowNumber,context:nil,characters:"\u{1b}",charactersIgnoringModifiers:"\u{1b}",isARepeat:false,keyCode:53))
-        XCTAssertTrue(app.handle(escape)); XCTAssertTrue(app.panels.isEmpty)
+        app.panels[0].sendEvent(escape)
+        XCTAssertTrue(app.panels.isEmpty)
         XCTAssertNil(app.settingsWindow)
+    }
+
+    func testPanelRoutesLocalShortcutToOriginalWindow() throws {
+        let driver = RecordingWindowDriver()
+        let app = try controller(driver: driver)
+        defer { app.dismiss() }
+        let selection = GridSelection(rows: 9, columns: 9, startRow: 1, endRow: 16,
+                                      startColumn: 1, endColumn: 16, subdivided: true)
+        app.config.shortcuts = [Shortcut(name: "Centered", binding: KeyBinding(keyCode: 9), selection: selection)]
+        app.toggle()
+        let panel = try XCTUnwrap(app.panels.first)
+        XCTAssertTrue(panel.firstResponder === panel.grid)
+        let event = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil, characters: "v",
+            charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9))
+        panel.sendEvent(event)
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        XCTAssertEqual(driver.placedFrame, Geometry.frame(for: selection, in: WindowDriver.visibleFrame(screen)))
+        XCTAssertEqual(driver.captures, 1)
+        XCTAssertTrue(app.panels.isEmpty)
     }
 
     func testPlacementFailureStaysInGrid() throws {

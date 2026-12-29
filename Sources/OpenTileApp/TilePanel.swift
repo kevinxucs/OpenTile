@@ -19,11 +19,12 @@ final class TilePanel: NSPanel {
         let height = min(292, visible.height - 20)
         let frame = CGRect(x: visible.midX - width / 2, y: visible.midY - height / 2,
                            width: width, height: height)
-        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+        super.init(contentRect: frame, styleMask: [.borderless],
                    backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
         isFloatingPanel = true
+        becomesKeyOnlyIfNeeded = false
         level = .floating
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
@@ -87,11 +88,10 @@ final class TilePanel: NSPanel {
         invalidateShadow()
     }
 
-    override func keyDown(with event: NSEvent) {
-        if onKey?(event) != true { super.keyDown(with: event) }
+    override func sendEvent(_ event: NSEvent) {
+        // Handle panel shortcuts before a button or the app menu consumes the key.
+        if event.type == .keyDown, onKey?(event) == true { return }
+        if event.type == .flagsChanged { onFlags?(event) }
+        super.sendEvent(event)
     }
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        onKey?(event) == true || super.performKeyEquivalent(with: event)
-    }
-    override func flagsChanged(with event: NSEvent) { onFlags?(event) }
 }

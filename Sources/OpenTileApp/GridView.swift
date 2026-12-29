@@ -12,7 +12,7 @@ final class GridView: NSView {
     var onSelect: ((GridSelection, Bool) -> Void)?
     var tracking: NSTrackingArea?
     override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { false }
+    override var acceptsFirstResponder: Bool { onSelect != nil && onPreview != nil }
     var effectiveRows: Int { rows*(subdivided ? 2:1) }
     var effectiveColumns: Int { columns*(subdivided ? 2:1) }
     override func updateTrackingAreas() {

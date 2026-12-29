@@ -48,7 +48,15 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             if app.bundleIdentifier == "com.apple.systempreferences", self.permissionRetry != nil { return }
             self.driver.lastExternal = app
             if !self.panels.isEmpty {
-                self.refreshTarget()
+                if self.config.keepOpen || self.permissionRetry != nil {
+                    self.refreshTarget()
+                    if self.permission {
+                        self.permissionRetry?.invalidate()
+                        self.permissionRetry = nil
+                    }
+                } else {
+                    self.dismiss(restoreFocus: false)
+                }
             }
         }
         screenObserver = NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main) { [weak self] _ in self?.dismiss() }
@@ -107,7 +115,8 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     @objc func quit() { NSApp.terminate(nil) }
     @objc func showSettings() {
         configureBackgroundApplication(NSApp)
-        dismiss(); permission = !driver.needsPermission
+        dismiss(restoreFocus: false)
+        permission = !driver.needsPermission
         if settingsWindow == nil {
             let w = NSWindow(contentRect:CGRect(x:0,y:0,width:436,height:416),styleMask:[.titled,.closable,.fullSizeContentView],backing:.buffered,defer:false)
             w.title = "OpenTile Settings"
@@ -154,7 +163,13 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             if config.animations { NSAnimationContext.runAnimationGroup { context in context.duration = 0.12; panel.animator().alphaValue = 1 } }
         }
         updatePanelStatus(lastCaptureError)
-        panels.first?.makeKey()
+        // Capture the external window before activating our accessory app.
+        // A nonactivating panel can be visible without owning keyboard focus.
+        if let panel = panels.first {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+            panel.makeFirstResponder(panel.grid)
+        }
         optionDown = false
     }
     func refreshTarget() {
@@ -176,16 +191,22 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
     @objc func requestWindowControl() {
         permissionRetry?.invalidate()
+        permissionRetry = nil
         let requestedApp = driver.requestPermission()
+        if let requestedApp { retryAccess(to: requestedApp) }
         let workspace = NSWorkspace.shared
         let privacy = "x-apple.systempreferences:com.apple.preference.security"
         let permissionPage = URL(string: privacy + "?Privacy_Accessibility")!
         if !workspace.open(permissionPage), !workspace.open(URL(string: privacy)!) {
+            permissionRetry?.invalidate()
+            permissionRetry = nil
             message = "Open System Settings manually and go to \(WindowDriver.permissionPath)."
             updatePanelStatus(message)
             return
         }
-        guard let requestedApp else { return }
+    }
+
+    private func retryAccess(to requestedApp: NSRunningApplication) {
         var attempts = 0
         permissionRetry = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
@@ -213,13 +234,21 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
     var currentRows = 6, currentColumns = 6
     var optionDown = false
-    @objc func dismiss() {
+    @objc func dismiss() { dismiss(restoreFocus: true) }
+
+    private func dismiss(restoreFocus: Bool) {
         permissionRetry?.invalidate()
         permissionRetry = nil
         if !panels.isEmpty {
             UserDefaults.standard.set(currentRows,forKey:"sessionRows"); UserDefaults.standard.set(currentColumns,forKey:"sessionColumns"); UserDefaults.standard.set(currentSubdivision,forKey:"sessionSubdivision")
         }
-        panels.forEach { $0.orderOut(nil) }; panels = []
+        let shouldRestore = restoreFocus && !panels.isEmpty && NSApp.isActive
+        panels.forEach { $0.orderOut(nil) }
+        panels = []
+        if shouldRestore, let app = driver.target?.app ?? driver.lastExternal,
+           app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            app.activate()
+        }
         previews.forEach { $0.orderOut(nil) }; previews = [] }
     func showPreview(_ selection: GridSelection?, on screen: NSScreen) {
         previews.forEach { $0.orderOut(nil) }; previews = []
@@ -245,7 +274,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
     func run(_ shortcut: Shortcut,global:Bool,shift:Bool = false) {
         do {
-            try driver.capture()
+            if global || driver.target == nil { try driver.capture() }
             guard var screen = driver.screen() else { throw ConfigError.invalid("No display available.") }
             let sameWindow = lastWindow.map { old in driver.target.map { CFEqual(old,$0.element) } ?? false } ?? false
             let sameFrame = driver.frame().flatMap { current in lastAppliedFrame.map { abs(current.minX-$0.minX)<1 && abs(current.minY-$0.minY)<1 && abs(current.width-$0.width)<1 && abs(current.height-$0.height)<1 } } ?? false
@@ -258,7 +287,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
     @discardableResult func place(_ selection: GridSelection,on screen:NSScreen,shift:Bool) -> Bool {
         do {
-            try driver.capture()
+            if driver.target == nil { try driver.capture() }
             guard let frame = Geometry.frame(for:selection,in:WindowDriver.visibleFrame(screen),margins:config.margins) else { throw ConfigError.invalid("Margins leave no room for this selection.") }
             let actual = try driver.apply(frame)
             let constrained = abs(actual.minX-frame.minX)>1 || abs(actual.minY-frame.minY)>1 || abs(actual.width-frame.width)>1 || abs(actual.height-frame.height)>1
