@@ -25,7 +25,10 @@ class WindowDriver {
 
     var permissionMessage: String {
         let name = blockedApp?.localizedName ?? "the active app"
-        return "macOS denied access to \(name). If OpenTile is already listed in \(Self.permissionPath), re-add the current build."
+        if #available(macOS 27.3, *) {
+            return "To tile \(name), click Enable window control, then choose + → Recently Requested → OpenTile.app in System Settings."
+        }
+        return "macOS denied access to \(name). Allow OpenTile in \(Self.permissionPath)."
     }
 
     var needsPermission: Bool { blockedApp != nil || !Self.trusted }
