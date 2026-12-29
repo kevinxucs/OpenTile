@@ -45,6 +45,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         observer = NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didActivateApplicationNotification,object:nil,queue:.main) { [weak self] notification in
             guard let self, let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+            if app.bundleIdentifier == "com.apple.systempreferences", self.permissionRetry != nil { return }
             self.driver.lastExternal = app
             if !self.panels.isEmpty {
                 self.refreshTarget()
@@ -175,18 +176,33 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
     @objc func requestWindowControl() {
         permissionRetry?.invalidate()
-        guard let requestedApp = driver.requestPermission() else { return }
+        let requestedApp = driver.requestPermission()
+        let workspace = NSWorkspace.shared
+        let privacy = "x-apple.systempreferences:com.apple.preference.security"
+        let permissionPage = URL(string: privacy + "?Privacy_Accessibility")!
+        if !workspace.open(permissionPage), !workspace.open(URL(string: privacy)!) {
+            message = "Open System Settings manually and go to \(WindowDriver.permissionPath)."
+            updatePanelStatus(message)
+            return
+        }
+        guard let requestedApp else { return }
         var attempts = 0
         permissionRetry = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
             attempts += 1
             let front = NSWorkspace.shared.frontmostApplication
             guard front == requestedApp || front?.processIdentifier == ProcessInfo.processInfo.processIdentifier else {
-                if attempts >= 30 { timer.invalidate() }
+                if attempts >= 30 {
+                    timer.invalidate()
+                    self.permissionRetry = nil
+                }
                 return
             }
             self.refreshTarget()
-            if self.permission || attempts >= 30 { timer.invalidate() }
+            if self.permission || attempts >= 30 {
+                timer.invalidate()
+                self.permissionRetry = nil
+            }
         }
     }
     func reportPlacementError(_ error: Error) {
@@ -199,6 +215,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     var optionDown = false
     @objc func dismiss() {
         permissionRetry?.invalidate()
+        permissionRetry = nil
         if !panels.isEmpty {
             UserDefaults.standard.set(currentRows,forKey:"sessionRows"); UserDefaults.standard.set(currentColumns,forKey:"sessionColumns"); UserDefaults.standard.set(currentSubdivision,forKey:"sessionSubdivision")
         }
