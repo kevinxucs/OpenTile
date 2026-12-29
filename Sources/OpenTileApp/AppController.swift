@@ -292,13 +292,17 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             let actual = try driver.apply(frame)
             let constrained = abs(actual.minX-frame.minX)>1 || abs(actual.minY-frame.minY)>1 || abs(actual.width-frame.width)>1 || abs(actual.height-frame.height)>1
             message = constrained ? "The application constrained this window’s size or position." : ""
-            if config.keepOpen == shift {
+            if constrained {
+                grids.forEach { $0.cancel() }
+                if panels.isEmpty { presentTilePanels(captureTarget: false) }
+                updatePanelStatus(message)
+            } else if config.keepOpen == shift {
                 dismiss()
             } else {
                 grids.forEach { $0.cancel() }
-                updatePanelStatus(constrained ? message : nil)
+                updatePanelStatus(nil)
             }
-            if constrained { refreshStatus() }; return true
+            return true
         } catch { reportPlacementError(error); return false }
     }
     func importDivvy() {
