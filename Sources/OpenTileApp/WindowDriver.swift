@@ -11,13 +11,51 @@ class WindowDriver {
     var target: ManagedWindow?
     var lastExternal: NSRunningApplication?
     static var trusted: Bool { AXIsProcessTrusted() }
-    static func requestPermission() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
+    private var blockedApp: NSRunningApplication?
+
+    static var permissionPath: String {
+        if #available(macOS 27.3, *) {
+            return "Privacy & Security → System & App Protection Override"
+        }
+        if #available(macOS 27, *) {
+            return "Privacy & Security → Device Control and Data Access"
+        }
+        return "Privacy & Security → Accessibility"
     }
+
+    var permissionMessage: String {
+        let name = blockedApp?.localizedName ?? "the active app"
+        return "macOS denied access to \(name). If OpenTile is already listed in \(Self.permissionPath), re-add the current build."
+    }
+
+    var needsPermission: Bool { blockedApp != nil || !Self.trusted }
+
+    @discardableResult
+    func requestPermission() -> NSRunningApplication? {
+        let app = blockedApp ?? lastExternal
+        var options: [String: Any] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+        #if compiler(>=6.4)
+        if #available(macOS 27.3, *), let id = app?.bundleIdentifier {
+            options[kAXTrustedCheckOptionTargetBundleIdentifier as String] = id
+        }
+        #endif
+        _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+        return app
+    }
+
+    // The trust query is advisory. A target can accept a request even when
+    // the preliminary check returns false, or deny an individual operation.
+    func checkAccess(_ result: AXError, to app: NSRunningApplication) throws {
+        if result == .apiDisabled {
+            blockedApp = app
+            throw ConfigError.invalid(permissionMessage)
+        }
+        blockedApp = nil
+    }
+
     func capture() throws {
         target = nil
-        guard Self.trusted else { throw ConfigError.invalid("Allow OpenTile in System Settings → Privacy & Security → Accessibility, then try again.") }
+        blockedApp = nil
         let front = NSWorkspace.shared.frontmostApplication
         let app = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? lastExternal : front
         guard let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { throw ConfigError.invalid("Activate a window in another application first.") }
@@ -25,6 +63,7 @@ class WindowDriver {
         AXUIElementSetMessagingTimeout(ax, 0.5)
         var value: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(ax, kAXFocusedWindowAttribute as CFString, &value)
+        try checkAccess(error, to: app)
         guard error == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { throw ConfigError.invalid("\(app.localizedName ?? "The application") has no accessible focused window.") }
         target = ManagedWindow(element: unsafeBitCast(value, to: AXUIElement.self), app: app)
     }
@@ -39,13 +78,17 @@ class WindowDriver {
         return CGRect(origin: point, size: size)
     }
     func apply(_ frame: CGRect) throws -> CGRect {
-        guard let element = target?.element else { throw ConfigError.invalid("No target window selected.") }
+        guard let target else { throw ConfigError.invalid("No target window selected.") }
+        let element = target.element
         var point = frame.origin, size = frame.size
         guard let p = AXValueCreate(.cgPoint, &point), let s = AXValueCreate(.cgSize, &size) else { throw ConfigError.invalid("Invalid window frame.") }
         // Some applications clamp movement at the old size; size both before and after moving.
         let firstSize = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, s)
+        try checkAccess(firstSize, to: target.app)
         let position = AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, p)
+        try checkAccess(position, to: target.app)
         let finalSize = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, s)
+        try checkAccess(finalSize, to: target.app)
         guard position == .success, firstSize == .success || finalSize == .success else { throw ConfigError.invalid("The application refused to move or resize this window (AX \(position.rawValue)/\(finalSize.rawValue)).") }
         guard let actual = self.frame() else { throw ConfigError.invalid("Could not verify the resized window.") }
         return actual

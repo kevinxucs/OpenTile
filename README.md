@@ -27,9 +27,9 @@ macOS 13+, Swift 6, no third-party dependencies. Independent project, not affili
 open build/OpenTile.app
 ```
 
-Enable OpenTile in **System Settings → Privacy & Security → Accessibility**. Local ad-hoc rebuilds may require toggling that permission again. Quit Divvy before using overlapping global shortcuts, then open the grid's gear → **More → Import & Export → Import local Divvy preferences**. Imports replace OpenTile's saved configuration; export first to keep a separate backup. Divvy's preferences are read only.
+To move windows, allow OpenTile to control the apps you want to tile. In **System Settings → Privacy & Security**, choose **System & App Protection Override** on macOS 27.3 or later, **Device Control and Data Access** on macOS 27.0–27.2, or **Accessibility** on earlier versions. If OpenTile is missing, click **+** and select the built app. When offered **Choose Apps**, select your target apps. Local ad-hoc rebuilds may require toggling that permission again. Quit Divvy before using overlapping global shortcuts, then open the grid's gear → **More → Import & Export → Import local Divvy preferences**. Imports replace OpenTile's saved configuration; export first to keep a separate backup. Divvy's preferences are read only.
 
-OpenTile launches in the background. Option–Space opens the tile grid, including when Accessibility permission is missing; a message inside the grid explains how to enable window control. Settings opens through the gear or menu item. For a direct settings launch, use `open build/OpenTile.app --args --settings`. Both OpenTile and its validation fixture stay out of the Dock.
+OpenTile launches in the background. Option–Space opens the tile grid, including when window control permission is missing; a message inside the grid explains how to enable window control. Settings opens through the gear or menu item. For a direct settings launch, use `open build/OpenTile.app --args --settings`. Both OpenTile and its validation fixture stay out of the Dock.
 
 Configuration and its previous-save backup live in `~/Library/Application Support/OpenTile/`. Personal shortcuts, logs and binaries are excluded from Git.
 

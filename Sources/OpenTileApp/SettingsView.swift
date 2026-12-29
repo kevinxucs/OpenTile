@@ -71,7 +71,7 @@ struct SettingsView: View {
                 .fixedSize()
                 Spacer()
                 if !app.permission {
-                    Button("Enable window control…") { WindowDriver.requestPermission() }
+                    Button("Enable window control…") { app.requestWindowControl() }
                 }
                 Button("Save") {
                     app.message = ""
@@ -88,7 +88,7 @@ struct SettingsView: View {
             selected = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { event in
-            if event.object as? NSWindow === app.settingsWindow { app.permission = WindowDriver.trusted }
+            if event.object as? NSWindow === app.settingsWindow { app.permission = !app.driver.needsPermission }
         }
         .alert("OpenTile", isPresented: $showAbout) {
             Button("OK") {}

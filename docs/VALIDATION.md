@@ -29,7 +29,7 @@ Environment: macOS 27.2 (26B123), Apple Silicon, Xcode 27.2, Swift 6.4.2. One at
 
 These are **not** covered by the passing unit tests:
 
-1. Re-enable Accessibility for the current build. macOS invalidates an ad-hoc signed app's grant when its binary changes. Computer Use cannot control System Settings on this host, so the user must do this step.
+1. Re-enable window control for the current build using the [permission instructions](../README.md#build-and-run). macOS invalidates an ad-hoc signed app's grant when its binary changes. Computer Use cannot control System Settings on this host, so the user must do this step.
 2. Open `build/OpenTileFixture.app`. In OpenTile → Settings → More → Diagnostics, run **Validate placements on test fixture**. This uses the production Accessibility driver for all saved placements, records expected/actual frames in `~/Library/Application Support/OpenTile/validation.json`, and restores the fixture frame. It verifies driver acceptance, not Divvy parity.
 3. Click the fixture physically and apply Divvy Option–Space then E. The fixture records its own actual frame to ignored `.local/fixture.jsonl`. Compare all 20 Divvy placements against OpenTile. The UI tool's targeted inputs do not reliably change the system's foreground app, so attempts to resize the fixture have not yet yielded a measured Divvy frame.
 4. Alternatively, with user approval, use the foreground Finder build-folder window. Diagnostics → Inspect active window saves its original frame and measures subsequent frames; Restore inspected window returns it to that frame.

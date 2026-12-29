@@ -11,11 +11,18 @@ extension AppController {
         defer { driver.target = originalTarget }
         let application = AXUIElementCreateApplication(fixtureApp.processIdentifier)
         var value: CFTypeRef?
-        guard WindowDriver.trusted, AXUIElementCopyAttributeValue(application,kAXWindowsAttribute as CFString,&value) == .success,
+        let result = AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value)
+        do { try driver.checkAccess(result, to: fixtureApp) }
+        catch {
+            permission = false
+            message = error.localizedDescription
+            return
+        }
+        guard result == .success,
               let windows = value as? [AXUIElement], let window = windows.first(where: { element in
                   var title: CFTypeRef?; AXUIElementCopyAttributeValue(element,kAXTitleAttribute as CFString,&title)
                   return title as? String == "OpenTile Validation Window"
-              }) else { message = "Fixture window unavailable or Accessibility permission missing."; return }
+              }) else { message = "Could not read the fixture window. Check access in \(WindowDriver.permissionPath)."; return }
         driver.target = ManagedWindow(element:window,app:fixtureApp)
         guard let originalFrame = driver.frame(), let screen = driver.screen() else { message = "Could not read fixture frame."; return }
         defer { _ = try? driver.apply(originalFrame) }

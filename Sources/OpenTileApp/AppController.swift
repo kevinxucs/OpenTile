@@ -18,6 +18,8 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     var fixture: Fixture?
     var observer: NSObjectProtocol?
     var screenObserver: NSObjectProtocol?
+    private var permissionRetry: Timer?
+    private var lastCaptureError: String?
     var lastShortcut: UUID?
     var lastWindow: AXUIElement?
     var lastAppliedFrame: CGRect?
@@ -45,8 +47,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
                   app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
             self.driver.lastExternal = app
             if !self.panels.isEmpty {
-                do { try self.driver.capture(); self.updatePanelStatus(nil) }
-                catch { self.updatePanelStatus(error.localizedDescription) }
+                self.refreshTarget()
             }
         }
         screenObserver = NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main) { [weak self] _ in self?.dismiss() }
@@ -105,7 +106,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     @objc func quit() { NSApp.terminate(nil) }
     @objc func showSettings() {
         configureBackgroundApplication(NSApp)
-        dismiss(); permission = WindowDriver.trusted
+        dismiss(); permission = !driver.needsPermission
         if settingsWindow == nil {
             let w = NSWindow(contentRect:CGRect(x:0,y:0,width:436,height:416),styleMask:[.titled,.closable,.fullSizeContentView],backing:.buffered,defer:false)
             w.title = "OpenTile Settings"
@@ -125,12 +126,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
     func presentTilePanels(captureTarget: Bool = true) {
         configureBackgroundApplication(NSApp)
-        permission = WindowDriver.trusted
-        var issue: String?
-        if captureTarget {
-            do { try driver.capture() }
-            catch { issue = error.localizedDescription; message = error.localizedDescription }
-        }
+        if captureTarget { refreshTarget() }
         if config.resetGrid { currentRows = config.rows; currentColumns = config.columns; currentSubdivision = false }
         settingsWindow?.orderOut(nil)
         for screen in NSScreen.screens {
@@ -156,28 +152,53 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             panel.alphaValue = config.animations ? 0 : 1; panel.orderFrontRegardless()
             if config.animations { NSAnimationContext.runAnimationGroup { context in context.duration = 0.12; panel.animator().alphaValue = 1 } }
         }
-        updatePanelStatus(issue)
+        updatePanelStatus(lastCaptureError)
         panels.first?.makeKey()
         optionDown = false
     }
+    func refreshTarget() {
+        if message == lastCaptureError { message = "" }
+        lastCaptureError = nil
+        do { try driver.capture() }
+        catch {
+            lastCaptureError = error.localizedDescription
+            message = error.localizedDescription
+        }
+        updatePanelStatus(lastCaptureError)
+    }
+
     func updatePanelStatus(_ issue: String?) {
-        permission = WindowDriver.trusted
+        permission = (driver.target != nil && issue == nil) || !driver.needsPermission
         for panel in panels {
             panel.update(target: driver.target?.app, issue: issue, trusted: permission)
         }
     }
     @objc func requestWindowControl() {
-        WindowDriver.requestPermission()
-        updatePanelStatus("Enable OpenTile in System Settings → Privacy & Security → Accessibility, then try again.")
+        permissionRetry?.invalidate()
+        guard let requestedApp = driver.requestPermission() else { return }
+        var attempts = 0
+        permissionRetry = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            attempts += 1
+            let front = NSWorkspace.shared.frontmostApplication
+            guard front == requestedApp || front?.processIdentifier == ProcessInfo.processInfo.processIdentifier else {
+                if attempts >= 30 { timer.invalidate() }
+                return
+            }
+            self.refreshTarget()
+            if self.permission || attempts >= 30 { timer.invalidate() }
+        }
     }
     func reportPlacementError(_ error: Error) {
         message = error.localizedDescription
+        lastCaptureError = message
         if panels.isEmpty { presentTilePanels(captureTarget:false) }
         updatePanelStatus(message)
     }
     var currentRows = 6, currentColumns = 6
     var optionDown = false
     @objc func dismiss() {
+        permissionRetry?.invalidate()
         if !panels.isEmpty {
             UserDefaults.standard.set(currentRows,forKey:"sessionRows"); UserDefaults.standard.set(currentColumns,forKey:"sessionColumns"); UserDefaults.standard.set(currentSubdivision,forKey:"sessionSubdivision")
         }
