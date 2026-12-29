@@ -11,10 +11,8 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     let hotkeys = Hotkeys()
     var status: NSStatusItem?
     var panels: [TilePanel] = []
-    var grids: [GridView] = []
-    var panelStatusLabels: [NSTextField] = []
-    var panelHelpLabels: [NSTextField] = []
-    var panelPermissionButtons: [NSButton] = []
+    var grids: [GridView] { panels.map(\.grid) }
+    var panelStatusLabels: [NSTextField] { panels.map(\.statusLabel) }
     var previews: [NSPanel] = []
     var settingsWindow: NSWindow?
     var fixture: Fixture?
@@ -109,11 +107,17 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         configureBackgroundApplication(NSApp)
         dismiss(); permission = WindowDriver.trusted
         if settingsWindow == nil {
-            let w = NSWindow(contentRect:CGRect(x:0,y:0,width:780,height:740),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
-            w.title = "OpenTile Settings"; w.isReleasedWhenClosed = false
+            let w = NSWindow(contentRect:CGRect(x:0,y:0,width:436,height:416),styleMask:[.titled,.closable,.fullSizeContentView],backing:.buffered,defer:false)
+            w.title = "OpenTile Settings"
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.isReleasedWhenClosed = false
             w.contentView = NSHostingView(rootView:SettingsView(app:self)); w.center(); settingsWindow = w
         }
         settingsWindow?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true)
+    }
+    func returnToGrid() {
+        toggle()
     }
     @objc func toggle() {
         if !panels.isEmpty { dismiss(); return }
@@ -130,61 +134,36 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         if config.resetGrid { currentRows = config.rows; currentColumns = config.columns; currentSubdivision = false }
         settingsWindow?.orderOut(nil)
         for screen in NSScreen.screens {
-            let width: CGFloat = min(440,screen.visibleFrame.width-40), height: CGFloat = min(400,screen.visibleFrame.height-40)
-            let panel = TilePanel(contentRect:CGRect(x:0,y:0,width:width,height:height),styleMask:[.titled,.nonactivatingPanel,.fullSizeContentView],backing:.buffered,defer:false)
-            panel.title = "OpenTile — \(driver.target?.app.localizedName ?? "Window")"; panel.titleVisibility = .hidden
-            panel.titlebarAppearsTransparent = true; panel.isFloatingPanel = true; panel.level = .floating
-            panel.hidesOnDeactivate = false; panel.isReleasedWhenClosed = false
-            panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
-            panel.setFrameOrigin(CGPoint(x:screen.visibleFrame.midX-width/2,y:screen.visibleFrame.midY-height/2))
-            let content = NSView(frame:CGRect(x:0,y:0,width:width,height:height)); panel.contentView = content
-            let title = NSTextField(labelWithString:driver.target?.app.localizedName ?? "Window")
-            title.font = .systemFont(ofSize:20,weight:.semibold); title.frame = CGRect(x:56,y:height-52,width:width-130,height:28); content.addSubview(title)
-            if let icon = driver.target?.app.icon {
-                let image = NSImageView(frame:CGRect(x:20,y:height-52,width:28,height:28)); image.image = icon; content.addSubview(image)
+            let panel = TilePanel(screen: screen, controller: self)
+            let grid = panel.grid
+            grid.rows = currentRows
+            grid.columns = currentColumns
+            grid.subdivided = currentSubdivision
+            grid.onPreview = { [weak self] selection in
+                self?.showPreview(selection, on: screen)
             }
-            let close = NSButton(title:"×",target:self,action:#selector(dismiss)); close.frame = CGRect(x:8,y:height-26,width:26,height:24); content.addSubview(close)
-            let gear = NSButton(title:"⚙",target:self,action:#selector(showSettings)); gear.frame = CGRect(x:width-48,y:height-52,width:34,height:28); content.addSubview(gear)
-            let grid = GridView(frame:CGRect(x:20,y:42,width:width-40,height:height-110))
-            grid.rows = currentRows; grid.columns = currentColumns; grid.subdivided = currentSubdivision
-            grid.onPreview = { [weak self,weak screen] selection in if let screen { self?.showPreview(selection,on:screen) } }
-            grid.onSelect = { [weak self,weak screen] selection,shift in if let screen { self?.lastShortcut = nil; _ = self?.place(selection,on:screen,shift:shift) } }
-            content.addSubview(grid)
-            let help = NSTextField(labelWithString:"Drag cells · ⌥ subdivide · ⌘± rows · ⇧⌘± columns")
-            help.font = .systemFont(ofSize:11); help.textColor = .secondaryLabelColor; help.frame = CGRect(x:20,y:12,width:width-40,height:20); content.addSubview(help)
-            let statusLabel = NSTextField(wrappingLabelWithString: "")
-            statusLabel.font = .systemFont(ofSize: 11)
-            statusLabel.textColor = .secondaryLabelColor
-            statusLabel.frame = CGRect(x:20,y:38,width:width-40,height:52)
-            content.addSubview(statusLabel)
-            let enable = NSButton(title:"Enable window control…",target:self,action:#selector(requestWindowControl))
-            enable.frame = CGRect(x:20,y:8,width:185,height:26)
-            content.addSubview(enable)
-            panelStatusLabels.append(statusLabel); panelHelpLabels.append(help); panelPermissionButtons.append(enable)
+            grid.onSelect = { [weak self] selection, shift in
+                self?.lastShortcut = nil
+                self?.place(selection, on: screen, shift: shift)
+            }
             panel.onKey = { [weak self] event in self?.handle(event) ?? false }
             panel.onFlags = { [weak self] event in
                 let option = event.modifierFlags.contains(.option)
                 if option && !(self?.optionDown ?? false) { self?.grids.forEach { $0.cancel(); $0.subdivided.toggle() }; self?.currentSubdivision = self?.grids.first?.subdivided ?? false }
                 self?.optionDown = option
             }
-            panels.append(panel); grids.append(grid)
+            panels.append(panel)
             panel.alphaValue = config.animations ? 0 : 1; panel.orderFrontRegardless()
             if config.animations { NSAnimationContext.runAnimationGroup { context in context.duration = 0.12; panel.animator().alphaValue = 1 } }
         }
         updatePanelStatus(issue)
-        panels.first?.makeKey(); optionDown = false
+        panels.first?.makeKey()
+        optionDown = false
     }
     func updatePanelStatus(_ issue: String?) {
         permission = WindowDriver.trusted
-        let hasIssue = issue != nil
-        for i in panels.indices {
-            panelStatusLabels[i].stringValue = issue ?? ""
-            panelStatusLabels[i].isHidden = !hasIssue
-            panelHelpLabels[i].isHidden = hasIssue
-            panelPermissionButtons[i].isHidden = !hasIssue || permission
-            let y: CGFloat = hasIssue ? 104 : 42
-            let previous = grids[i].frame
-            grids[i].frame = CGRect(x:previous.minX,y:y,width:previous.width,height:previous.maxY-y)
+        for panel in panels {
+            panel.update(target: driver.target?.app, issue: issue, trusted: permission)
         }
     }
     @objc func requestWindowControl() {
@@ -202,8 +181,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         if !panels.isEmpty {
             UserDefaults.standard.set(currentRows,forKey:"sessionRows"); UserDefaults.standard.set(currentColumns,forKey:"sessionColumns"); UserDefaults.standard.set(currentSubdivision,forKey:"sessionSubdivision")
         }
-        panels.forEach { $0.orderOut(nil) }; panels = []; grids = []
-        panelStatusLabels = []; panelHelpLabels = []; panelPermissionButtons = []
+        panels.forEach { $0.orderOut(nil) }; panels = []
         previews.forEach { $0.orderOut(nil) }; previews = [] }
     func showPreview(_ selection: GridSelection?, on screen: NSScreen) {
         previews.forEach { $0.orderOut(nil) }; previews = []
@@ -247,7 +225,12 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             let actual = try driver.apply(frame)
             let constrained = abs(actual.minX-frame.minX)>1 || abs(actual.minY-frame.minY)>1 || abs(actual.width-frame.width)>1 || abs(actual.height-frame.height)>1
             message = constrained ? "The application constrained this window’s size or position." : ""
-            if config.keepOpen == shift { dismiss() } else { grids.forEach { $0.cancel() } }
+            if config.keepOpen == shift {
+                dismiss()
+            } else {
+                grids.forEach { $0.cancel() }
+                updatePanelStatus(constrained ? message : nil)
+            }
             if constrained { refreshStatus() }; return true
         } catch { reportPlacementError(error); return false }
     }

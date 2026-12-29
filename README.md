@@ -27,7 +27,7 @@ macOS 13+, Swift 6, no third-party dependencies. Independent project, not affili
 open build/OpenTile.app
 ```
 
-Enable OpenTile in **System Settings → Privacy & Security → Accessibility**. Local ad-hoc rebuilds may require toggling that permission again. Quit Divvy before using overlapping global shortcuts, then open the grid's gear → **Import & Export → Import local Divvy preferences**. Imports replace OpenTile's saved configuration; export first to keep a separate backup. Divvy's preferences are read only.
+Enable OpenTile in **System Settings → Privacy & Security → Accessibility**. Local ad-hoc rebuilds may require toggling that permission again. Quit Divvy before using overlapping global shortcuts, then open the grid's gear → **More → Import & Export → Import local Divvy preferences**. Imports replace OpenTile's saved configuration; export first to keep a separate backup. Divvy's preferences are read only.
 
 OpenTile launches in the background. Option–Space opens the tile grid, including when Accessibility permission is missing; a message inside the grid explains how to enable window control. Settings opens through the gear or menu item. For a direct settings launch, use `open build/OpenTile.app --args --settings`. Both OpenTile and its validation fixture stay out of the Dock.
 
@@ -55,7 +55,7 @@ Use Settings to create/edit/delete shortcuts and record global combinations. Glo
 open build/OpenTileFixture.app
 ```
 
-The Diagnostics tab runs live placements on the empty fixture and writes a local report. Live tests require Accessibility; unit tests do not. See [research](docs/FEATURES.md), [plan](docs/PLAN.md), [architecture](docs/ARCHITECTURE.md), and [contribution guide](CONTRIBUTING.md).
+Settings → More → Diagnostics runs live placements on the empty fixture and writes a local report. Live tests require Accessibility; unit tests do not. See [research](docs/FEATURES.md), [plan](docs/PLAN.md), [architecture](docs/ARCHITECTURE.md), and [contribution guide](CONTRIBUTING.md).
 
 Source: [kevinxucs/OpenTile](https://github.com/kevinxucs/OpenTile). Updates are manual. Generic Accessibility-compatible windows are the initial target; app-specific Automation workarounds remain unvalidated.
 

@@ -1,17 +1,8 @@
 import AppKit
 import OpenTileCore
 
-final class TilePanel: NSPanel {
-    var onKey: ((NSEvent) -> Bool)?
-    var onFlags: ((NSEvent) -> Void)?
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-    override func keyDown(with event: NSEvent) { if onKey?(event) != true { super.keyDown(with:event) } }
-    override func performKeyEquivalent(with event:NSEvent) -> Bool { onKey?(event) == true || super.performKeyEquivalent(with:event) }
-    override func flagsChanged(with event: NSEvent) { onFlags?(event) }
-}
-
 final class GridView: NSView {
+    var isPanelGrid = false
     var rows = 6 { didSet { needsDisplay = true } }
     var columns = 6 { didSet { needsDisplay = true } }
     var subdivided = false { didSet { needsDisplay = true } }
@@ -43,16 +34,32 @@ final class GridView: NSView {
         guard let anchor else { return }; let s = region(anchor,cell(event)); self.anchor = nil; selection = s
         onSelect?(s,event.modifierFlags.contains(.shift))
     }
-    override func mouseMoved(with event: NSEvent) { guard anchor == nil else { return }; let p = cell(event); selection = region(p,p); onPreview?(selection) }
-    override func mouseExited(with event: NSEvent) { if anchor == nil { selection = nil; onPreview?(nil) } }
+    override func mouseMoved(with event: NSEvent) { guard anchor == nil, onPreview != nil else { return }; let p = cell(event); selection = region(p,p); onPreview?(selection) }
+    override func mouseExited(with event: NSEvent) { if anchor == nil, onPreview != nil { selection = nil; onPreview?(nil) } }
     func cancel() { anchor = nil; selection = nil; onPreview?(nil) }
     override func draw(_ dirtyRect: NSRect) {
-        for row in 0..<effectiveRows { for col in 0..<effectiveColumns {
-            let w = bounds.width/CGFloat(effectiveColumns), h = bounds.height/CGFloat(effectiveRows)
-            let rect = CGRect(x: CGFloat(col)*w+2, y: CGFloat(row)*h+2, width: max(1,w-4), height: max(1,h-4))
-            let selected = selection.map { row >= $0.startRow && row <= $0.endRow && col >= $0.startColumn && col <= $0.endColumn } ?? false
-            (selected ? NSColor.controlAccentColor : NSColor.quaternaryLabelColor).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
-        } }
+        let width = bounds.width / CGFloat(effectiveColumns)
+        let height = bounds.height / CGFloat(effectiveRows)
+        let gap: CGFloat = min(width, height) < 16 ? 1 : 2
+        let radius: CGFloat = min(4, min(width, height) / 5)
+        let fill = isPanelGrid ? NSColor(srgbRed: 0.17, green: 0.225, blue: 0.30, alpha: 1) : .quaternaryLabelColor
+        let highlight = NSColor(srgbRed: 0.19, green: 0.66, blue: 1, alpha: 1)
+        for row in 0..<effectiveRows {
+            for column in 0..<effectiveColumns {
+                let rect = CGRect(x: CGFloat(column) * width, y: CGFloat(row) * height,
+                                  width: width, height: height).insetBy(dx: gap, dy: gap)
+                let selected = selection.map {
+                    ($0.startRow...$0.endRow).contains(row) && ($0.startColumn...$0.endColumn).contains(column)
+                } ?? false
+                let shape = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+                (selected ? highlight : fill).setFill()
+                shape.fill()
+                if isPanelGrid {
+                    NSColor.white.withAlphaComponent(selected ? 0.6 : 0.24).setStroke()
+                    shape.lineWidth = 0.75
+                    shape.stroke()
+                }
+            }
+        }
     }
 }
