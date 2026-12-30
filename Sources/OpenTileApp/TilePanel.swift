@@ -33,7 +33,8 @@ final class TilePanel: NSPanel {
         let content = NSView(frame: CGRect(origin: .zero, size: frame.size))
         content.appearance = NSAppearance(named: .darkAqua)
         content.wantsLayer = true
-        content.layer?.backgroundColor = NSColor(srgbRed: 0.105, green: 0.145, blue: 0.205, alpha: 1).cgColor
+        let opacity: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : 0.76
+        content.layer?.backgroundColor = NSColor(srgbRed: 0.105, green: 0.145, blue: 0.205, alpha: opacity).cgColor
         content.layer?.cornerRadius = 17
         content.layer?.borderWidth = 1
         content.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor

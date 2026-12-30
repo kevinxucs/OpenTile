@@ -42,7 +42,7 @@ final class GridView: NSView {
         let height = bounds.height / CGFloat(effectiveRows)
         let gap: CGFloat = min(width, height) < 16 ? 1 : 2
         let radius: CGFloat = min(4, min(width, height) / 5)
-        let fill = isPanelGrid ? NSColor(srgbRed: 0.17, green: 0.225, blue: 0.30, alpha: 1) : .quaternaryLabelColor
+        let fill = isPanelGrid ? NSColor(srgbRed: 0.17, green: 0.225, blue: 0.30, alpha: 0.86) : .quaternaryLabelColor
         let highlight = NSColor(srgbRed: 0.19, green: 0.66, blue: 1, alpha: 1)
         for row in 0..<effectiveRows {
             for column in 0..<effectiveColumns {
@@ -55,7 +55,7 @@ final class GridView: NSView {
                 (selected ? highlight : fill).setFill()
                 shape.fill()
                 if isPanelGrid {
-                    NSColor.white.withAlphaComponent(selected ? 0.6 : 0.24).setStroke()
+                    NSColor.white.withAlphaComponent(selected ? 0.6 : 0.32).setStroke()
                     shape.lineWidth = 0.75
                     shape.stroke()
                 }
