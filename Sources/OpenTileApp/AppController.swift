@@ -270,9 +270,13 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     @objc func dismiss() { dismiss(restoreFocus: true) }
 
     private func dismiss(restoreFocus: Bool) {
-        hotkeys.clearPanel()
         placement?.cancel()
         placement = nil
+        hidePanels(restoreFocus: restoreFocus)
+    }
+
+    private func hidePanels(restoreFocus: Bool) {
+        hotkeys.clearPanel()
         permissionRetry?.invalidate()
         permissionRetry = nil
         if !panels.isEmpty {
@@ -351,7 +355,13 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             placement = Task { @MainActor [weak self] in
                 guard let self, !Task.isCancelled else { return }
                 do {
-                    let actual = try await driver.apply(frame)
+                    let actual = try await driver.apply(frame) {
+                        if self.config.keepOpen == shift {
+                            self.hidePanels(restoreFocus: true)
+                        } else {
+                            self.grids.forEach { $0.cancel() }
+                        }
+                    }
                     guard !Task.isCancelled else { return }
                     placement = nil
                     lastShortcut = shortcutID
@@ -359,18 +369,17 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
                     lastAppliedFrame = actual
                     let matches = actual == frame || terminalAdjustedSize(actual, requested: frame)
                     message = matches ? "" : "The application constrained this window’s size or position."
-                    if !matches {
-                        grids.forEach { $0.cancel() }
-                        if panels.isEmpty { presentTilePanels(captureTarget: false) }
-                        updatePanelStatus(message)
-                    } else if config.keepOpen == shift {
-                        dismiss()
-                    } else {
-                        grids.forEach { $0.cancel() }
-                        updatePanelStatus(nil)
+                    if !panels.isEmpty {
+                        updatePanelStatus(matches ? nil : message)
                     }
                 } catch {
-                    if !Task.isCancelled { reportPlacementError(error) }
+                    guard !Task.isCancelled else { return }
+                    placement = nil
+                    if panels.isEmpty {
+                        message = error.localizedDescription
+                    } else {
+                        reportPlacementError(error)
+                    }
                 }
             }
         } catch { reportPlacementError(error) }

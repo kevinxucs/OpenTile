@@ -81,7 +81,7 @@ class WindowDriver {
         return CGRect(origin: point, size: size)
     }
     @MainActor
-    func apply(_ frame: CGRect) async throws -> CGRect {
+    func apply(_ frame: CGRect, onSubmitted: () -> Void = {}) async throws -> CGRect {
         guard let target else { throw ConfigError.invalid("No target window selected.") }
         let element = target.element
         var point = frame.origin
@@ -115,7 +115,10 @@ class WindowDriver {
         }
 
         let initial = try readFrame()
-        if initial == frame { return initial }
+        if initial == frame {
+            onSubmitted()
+            return initial
+        }
 
         // Only shrink the dimensions that need room. A mixed resize such as
         // a narrower, taller window must grow from its new origin.
@@ -124,6 +127,8 @@ class WindowDriver {
         if fittingSize != initial.size { try resize(to: fittingSize) }
         if initial.origin != frame.origin { try move() }
         if fittingSize != frame.size { try resize(to: frame.size) }
+
+        onSubmitted()
 
         // AX can report the requested frame while AppKit is still animating.
         // Once the window has settled, correct the origin before growing again.

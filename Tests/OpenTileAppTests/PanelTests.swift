@@ -11,6 +11,7 @@ private final class UnavailableWindowDriver: WindowDriver {
 private final class RecordingWindowDriver: WindowDriver {
     var captures = 0
     var placedFrame: CGRect?
+    var duringVerification: (() -> Void)?
 
     override func capture() throws {
         captures += 1
@@ -21,8 +22,11 @@ private final class RecordingWindowDriver: WindowDriver {
     override func screen() -> NSScreen? { NSScreen.screens.first }
     override func frame() -> CGRect? { placedFrame }
 
-    override func apply(_ frame: CGRect) async throws -> CGRect {
+    override func apply(_ frame: CGRect, onSubmitted: () -> Void) async throws -> CGRect {
         placedFrame = frame
+        onSubmitted()
+        duringVerification?()
+        try Task.checkCancellation()
         return frame
     }
 }
@@ -108,6 +112,31 @@ final class PanelTests: XCTestCase {
         await Task.yield()
         XCTAssertEqual(app.lastShortcut, plain.id)
         XCTAssertTrue(app.panels.isEmpty)
+    }
+
+    func testDismissalPrecedesVerificationAndPreservesKeepOpenAndShift() async throws {
+        let driver = RecordingWindowDriver()
+        let app = try controller(driver: driver)
+        defer { app.dismiss() }
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        for keepOpen in [false, true] {
+            for shift in [false, true] {
+                app.config.keepOpen = keepOpen
+                app.toggle()
+                let panel = try XCTUnwrap(app.panels.first)
+                let submitted = expectation(description: "Frame submitted")
+                driver.duringVerification = { [weak app] in
+                    XCTAssertEqual(panel.isVisible, keepOpen != shift)
+                    XCTAssertEqual(app?.previews.count, 0)
+                    submitted.fulfill()
+                }
+                app.showPreview(GridSelection(), on: screen)
+                app.place(GridSelection(), on: screen, shift: shift)
+                await fulfillment(of: [submitted], timeout: 2)
+                XCTAssertEqual(app.lastAppliedFrame, driver.placedFrame)
+                app.dismiss()
+            }
+        }
     }
 
     func testPlacementFailureStaysInGrid() throws {
