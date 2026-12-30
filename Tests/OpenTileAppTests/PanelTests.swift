@@ -89,6 +89,27 @@ final class PanelTests: XCTestCase {
         XCTAssertTrue(app.panels.isEmpty)
     }
 
+    func testPanelShortcutsRespectExplicitModifiersAndDismissal() async throws {
+        let driver = RecordingWindowDriver()
+        let app = try controller(driver: driver)
+        defer { app.dismiss() }
+        let plain = Shortcut(name: "V", binding: KeyBinding(keyCode: 9), selection: GridSelection())
+        let shifted = Shortcut(name: "Shift V", binding: KeyBinding(keyCode: 9, modifiers: 512),
+                               selection: GridSelection(endRow: 2))
+        app.config.shortcuts = [plain, shifted]
+        app.toggle()
+        XCTAssertFalse(app.handleLocalBinding(KeyBinding(keyCode: 9, modifiers: 256)))
+        XCTAssertTrue(app.handleLocalBinding(shifted.binding))
+        await Task.yield()
+        XCTAssertEqual(app.lastShortcut, shifted.id)
+        XCTAssertFalse(app.handleLocalBinding(plain.binding))
+        app.toggle()
+        XCTAssertTrue(app.handleLocalBinding(KeyBinding(keyCode: 9, modifiers: 2048)))
+        await Task.yield()
+        XCTAssertEqual(app.lastShortcut, plain.id)
+        XCTAssertTrue(app.panels.isEmpty)
+    }
+
     func testPlacementFailureStaysInGrid() throws {
         let app = try controller(); defer { app.dismiss() }
         app.toggle()

@@ -75,7 +75,9 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if let fixture { fixture.show() } else { toggle() }; return false
     }
-    func applicationWillTerminate(_ notification: Notification) { hotkeys.clear() }
+    func applicationWillTerminate(_ notification: Notification) {
+        hotkeys.clear()
+    }
     func load() {
         guard FileManager.default.fileExists(atPath:configURL.path) else { return }
         do { config = try JSONDecoder().decode(Configuration.self,from:Data(contentsOf:configURL)).validated() }
@@ -169,6 +171,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             if config.animations { NSAnimationContext.runAnimationGroup { context in context.duration = 0.12; panel.animator().alphaValue = 1 } }
         }
         updatePanelStatus(lastCaptureError)
+        registerPanelShortcuts()
         // Capture the external window before activating our accessory app.
         // A nonactivating panel can be visible without owning keyboard focus.
         if let panel = panels.first {
@@ -178,6 +181,30 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         }
         optionDown = false
     }
+    // A floating grid can be visible while the previous app still owns the
+    // keyboard. Reserve only configured keys, and only for the grid lifetime.
+    private func registerPanelShortcuts() {
+        hotkeys.clearPanel()
+        let enabled = config.shortcuts.filter { $0.enabled && !$0.global }
+        for shortcut in enabled {
+            let key = shortcut.binding
+            _ = hotkeys.register(key, panelOnly: true) { [weak self] in self?.handleLocalBinding(key) }
+        }
+        var reserved = Set(config.shortcuts.filter(\.enabled).map(\.binding))
+        if config.activationEnabled { reserved.insert(config.activation) }
+        for shortcut in enabled where shortcut.binding.modifiers == 0 {
+            var modifiers: Set<UInt32> = [512]
+            if config.activationEnabled && config.activation.modifiers == 2048 {
+                modifiers.formUnion([2048, 2048 | 512])
+            }
+            for flags in modifiers {
+                let alias = KeyBinding(keyCode: shortcut.binding.keyCode, modifiers: flags)
+                guard !reserved.contains(alias) else { continue }
+                _ = hotkeys.register(alias, panelOnly: true) { [weak self] in self?.handleLocalBinding(alias) }
+            }
+        }
+    }
+
     func refreshTarget() {
         if message == lastCaptureError { message = "" }
         lastCaptureError = nil
@@ -243,6 +270,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     @objc func dismiss() { dismiss(restoreFocus: true) }
 
     private func dismiss(restoreFocus: Bool) {
+        hotkeys.clearPanel()
         placement?.cancel()
         placement = nil
         permissionRetry?.invalidate()
@@ -276,9 +304,29 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             else { currentRows = max(1,min(10,currentRows+change)) }
             grids.forEach { $0.cancel(); $0.rows = currentRows; $0.columns = currentColumns }; return true
         }
-        let key = binding(for:event)
-        if let shortcut = config.shortcuts.first(where: { $0.enabled && !$0.global && $0.binding == key }) { run(shortcut,global:false,shift:false); return true }
-        return false
+        return handleLocalBinding(binding(for: event))
+    }
+
+    @discardableResult
+    func handleLocalBinding(_ key: KeyBinding) -> Bool {
+        guard !panels.isEmpty else { return false }
+        let local = config.shortcuts.filter { $0.enabled && !$0.global }
+        if let shortcut = local.first(where: { $0.binding == key }) {
+            run(shortcut, global: false)
+            return true
+        }
+        // Respect explicitly assigned combinations before accepting Shift
+        // or a modifier still held from the activation shortcut.
+        let activation: UInt32 = config.activationEnabled && config.activation.modifiers == 2048 ? 2048 : 0
+        let extras = activation | 512
+        guard key.modifiers & ~extras == 0,
+              !config.activationEnabled || config.activation != key,
+              !config.shortcuts.contains(where: { $0.enabled && $0.binding == key }),
+              let shortcut = local.first(where: {
+                  $0.binding.keyCode == key.keyCode && $0.binding.modifiers == 0
+              }) else { return false }
+        run(shortcut, global: false)
+        return true
     }
     func run(_ shortcut: Shortcut,global:Bool,shift:Bool = false) {
         do {
@@ -309,8 +357,9 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
                     lastShortcut = shortcutID
                     lastWindow = driver.target?.element
                     lastAppliedFrame = actual
-                    message = actual == frame ? "" : "The application constrained this window’s size or position."
-                    if actual != frame {
+                    let matches = actual == frame || terminalAdjustedSize(actual, requested: frame)
+                    message = matches ? "" : "The application constrained this window’s size or position."
+                    if !matches {
                         grids.forEach { $0.cancel() }
                         if panels.isEmpty { presentTilePanels(captureTarget: false) }
                         updatePanelStatus(message)
@@ -326,6 +375,12 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             }
         } catch { reportPlacementError(error) }
     }
+    private func terminalAdjustedSize(_ actual: CGRect, requested: CGRect) -> Bool {
+        guard driver.target?.app.bundleIdentifier == "com.googlecode.iterm2" else { return false }
+        return abs(actual.minX - requested.minX) <= 1 && abs(actual.minY - requested.minY) <= 1
+            && abs(actual.width - requested.width) <= 16 && abs(actual.height - requested.height) <= 32
+    }
+
     func importDivvy() {
         do {
             let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/com.mizage.Divvy.plist")

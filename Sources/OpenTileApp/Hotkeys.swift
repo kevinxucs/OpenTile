@@ -11,7 +11,9 @@ func keyLabel(_ key: KeyBinding) -> String {
 }
 
 final class Hotkeys {
-    var refs: [EventHotKeyRef] = []
+    private var refs: [UInt32: EventHotKeyRef] = [:]
+    private var nextID: UInt32 = 1
+    private var panelIDs = Set<UInt32>()
     var handler: EventHandlerRef?
     var actions: [UInt32: () -> Void] = [:]
     init() {
@@ -21,16 +23,37 @@ final class Hotkeys {
             var id = EventHotKeyID()
             guard GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr else { return OSStatus(eventNotHandledErr) }
             let owner = Unmanaged<Hotkeys>.fromOpaque(context).takeUnretainedValue()
-            owner.actions[id.id]?(); return noErr
+            guard id.signature == 0x4F54494C, let action = owner.actions[id.id] else {
+                return OSStatus(eventNotHandledErr)
+            }
+            action()
+            return noErr
         }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
     }
-    func clear() { refs.forEach { UnregisterEventHotKey($0) }; refs = []; actions = [:] }
-    func register(_ key: KeyBinding, action: @escaping () -> Void) -> Bool {
-        let id = UInt32(actions.count+1)
+    func clear() {
+        clearPanel()
+        for ref in refs.values { UnregisterEventHotKey(ref) }
+        refs.removeAll()
+        actions.removeAll()
+    }
+    func clearPanel() {
+        for id in panelIDs {
+            if let ref = refs.removeValue(forKey: id) { UnregisterEventHotKey(ref) }
+            actions.removeValue(forKey: id)
+        }
+        panelIDs.removeAll()
+    }
+
+    func register(_ key: KeyBinding, panelOnly: Bool = false, action: @escaping () -> Void) -> Bool {
+        let id = nextID
+        nextID &+= 1
         var ref: EventHotKeyRef?
         let result = RegisterEventHotKey(key.keyCode, key.modifiers, EventHotKeyID(signature: 0x4F54494C, id: id), GetApplicationEventTarget(), 0, &ref)
         guard result == noErr, let ref else { return false }
-        refs.append(ref); actions[id] = action; return true
+        if panelOnly { panelIDs.insert(id) }
+        refs[id] = ref
+        actions[id] = action
+        return true
     }
     deinit { clear(); if let handler { RemoveEventHandler(handler) } }
 }
