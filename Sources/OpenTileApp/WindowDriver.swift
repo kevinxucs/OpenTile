@@ -80,13 +80,14 @@ class WindowDriver {
               AXValueGetValue(unsafeBitCast(s, to: AXValue.self), .cgSize, &size) else { return nil }
         return CGRect(origin: point, size: size)
     }
-    func apply(_ frame: CGRect) throws -> CGRect {
+    @MainActor
+    func apply(_ frame: CGRect) async throws -> CGRect {
         guard let target else { throw ConfigError.invalid("No target window selected.") }
         let element = target.element
-        var point = frame.origin, size = frame.size
-        guard let p = AXValueCreate(.cgPoint, &point), let s = AXValueCreate(.cgSize, &size) else { throw ConfigError.invalid("Invalid window frame.") }
-        // A successful AX write can still leave a window at its old origin.
-        // Move before growing it, then verify both attributes independently.
+        var point = frame.origin
+        guard let p = AXValueCreate(.cgPoint, &point) else { throw ConfigError.invalid("Invalid window frame.") }
+        // A resize can temporarily report the requested frame before AppKit
+        // commits its animation and restores the previous origin.
         func move() throws {
             let result = AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, p)
             try checkAccess(result, to: target.app)
@@ -94,40 +95,51 @@ class WindowDriver {
                 throw ConfigError.invalid("The application refused to move this window (AX \(result.rawValue)).")
             }
         }
-        func resize() throws {
-            let result = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, s)
+        func resize(to requested: CGSize) throws {
+            var size = requested
+            guard let value = AXValueCreate(.cgSize, &size) else {
+                throw ConfigError.invalid("Invalid window size.")
+            }
+            let result = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
             try checkAccess(result, to: target.app)
             guard result == .success else {
                 throw ConfigError.invalid("The application refused to resize this window (AX \(result.rawValue)).")
             }
         }
         func readFrame() throws -> CGRect {
-            guard let actual = self.frame() else { throw ConfigError.invalid("Could not verify the resized window.") }
+            guard let current = self.target, CFEqual(current.element, element),
+                  let actual = self.frame() else {
+                throw ConfigError.invalid("Could not verify the selected window.")
+            }
             return actual
-        }
-        func moved(_ actual: CGRect) -> Bool {
-            abs(actual.minX - frame.minX) < 1 && abs(actual.minY - frame.minY) < 1
         }
 
         let initial = try readFrame()
-        if initial.width > frame.width || initial.height > frame.height {
-            try resize()
-        }
-        try move()
-        try resize()
-        var actual = try readFrame()
-        if !moved(actual) {
-            // Some apps finish a resize on their next event-loop turn.
-            Thread.sleep(forTimeInterval: 0.04)
-            try move()
-            actual = try readFrame()
-            if moved(actual) && actual.size != frame.size {
-                try resize()
-                actual = try readFrame()
+        if initial == frame { return initial }
+
+        // Only shrink the dimensions that need room. A mixed resize such as
+        // a narrower, taller window must grow from its new origin.
+        let fittingSize = CGSize(width: min(initial.width, frame.width),
+                                 height: min(initial.height, frame.height))
+        if fittingSize != initial.size { try resize(to: fittingSize) }
+        if initial.origin != frame.origin { try move() }
+        if fittingSize != frame.size { try resize(to: frame.size) }
+
+        // AX can report the requested frame while AppKit is still animating.
+        // Once the window has settled, correct the origin before growing again.
+        for attempt in 0...3 {
+            try await Task.sleep(nanoseconds: 350_000_000)
+            let actual = try readFrame()
+            if actual == frame || attempt == 3 { return actual }
+            if actual.origin != frame.origin {
+                try move()
+            } else if actual.size != frame.size {
+                try resize(to: frame.size)
             }
         }
-        return actual
+        return try readFrame()
     }
+
     static var primaryTop: CGFloat { NSScreen.screens.first?.frame.maxY ?? 0 }
     static func visibleFrame(_ screen: NSScreen) -> CGRect {
         CGRect(x: screen.visibleFrame.minX, y: primaryTop-screen.visibleFrame.maxY, width: screen.visibleFrame.width, height: screen.visibleFrame.height)

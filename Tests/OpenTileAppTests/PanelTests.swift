@@ -21,7 +21,7 @@ private final class RecordingWindowDriver: WindowDriver {
     override func screen() -> NSScreen? { NSScreen.screens.first }
     override func frame() -> CGRect? { placedFrame }
 
-    override func apply(_ frame: CGRect) throws -> CGRect {
+    override func apply(_ frame: CGRect) async throws -> CGRect {
         placedFrame = frame
         return frame
     }
@@ -67,7 +67,7 @@ final class PanelTests: XCTestCase {
         XCTAssertNil(app.settingsWindow)
     }
 
-    func testPanelRoutesLocalShortcutToOriginalWindow() throws {
+    func testPanelRoutesLocalShortcutToOriginalWindow() async throws {
         let driver = RecordingWindowDriver()
         let app = try controller(driver: driver)
         defer { app.dismiss() }
@@ -82,6 +82,7 @@ final class PanelTests: XCTestCase {
             windowNumber: panel.windowNumber, context: nil, characters: "v",
             charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9))
         panel.sendEvent(event)
+        await Task.yield()
         let screen = try XCTUnwrap(NSScreen.screens.first)
         XCTAssertEqual(driver.placedFrame, Geometry.frame(for: selection, in: WindowDriver.visibleFrame(screen)))
         XCTAssertEqual(driver.captures, 1)
@@ -91,7 +92,7 @@ final class PanelTests: XCTestCase {
     func testPlacementFailureStaysInGrid() throws {
         let app = try controller(); defer { app.dismiss() }
         app.toggle()
-        XCTAssertFalse(app.place(GridSelection(),on:try XCTUnwrap(NSScreen.screens.first),shift:false))
+        app.place(GridSelection(), on: try XCTUnwrap(NSScreen.screens.first), shift: false)
         XCTAssertFalse(app.panels.isEmpty); XCTAssertNil(app.settingsWindow)
         XCTAssertTrue(app.panelStatusLabels.allSatisfy { $0.stringValue == "No accessible test window." })
     }

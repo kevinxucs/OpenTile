@@ -19,12 +19,14 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     var observer: NSObjectProtocol?
     var screenObserver: NSObjectProtocol?
     private var permissionRetry: Timer?
+    private var placement: Task<Void, Never>?
     private var lastCaptureError: String?
     var lastShortcut: UUID?
     var lastWindow: AXUIElement?
     var lastAppliedFrame: CGRect?
     var hotkeyFailed = false
     var currentSubdivision = false
+    @Published var validatingFixture = false
     var observedWindow: ManagedWindow?
     var observedFrame: CGRect?
     init(driver: WindowDriver = WindowDriver()) {
@@ -49,6 +51,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
             self.driver.lastExternal = app
             if !self.panels.isEmpty {
                 if self.config.keepOpen || self.permissionRetry != nil {
+                    self.placement?.cancel()
                     self.refreshTarget()
                     if self.permission {
                         self.permissionRetry?.invalidate()
@@ -136,7 +139,10 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
     func presentTilePanels(captureTarget: Bool = true) {
         configureBackgroundApplication(NSApp)
-        if captureTarget { refreshTarget() }
+        if captureTarget {
+            placement?.cancel()
+            refreshTarget()
+        }
         if config.resetGrid { currentRows = config.rows; currentColumns = config.columns; currentSubdivision = false }
         settingsWindow?.orderOut(nil)
         for screen in NSScreen.screens {
@@ -237,6 +243,8 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     @objc func dismiss() { dismiss(restoreFocus: true) }
 
     private func dismiss(restoreFocus: Bool) {
+        placement?.cancel()
+        placement = nil
         permissionRetry?.invalidate()
         permissionRetry = nil
         if !panels.isEmpty {
@@ -274,36 +282,49 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
     func run(_ shortcut: Shortcut,global:Bool,shift:Bool = false) {
         do {
+            placement?.cancel()
             if global || driver.target == nil { try driver.capture() }
             guard var screen = driver.screen() else { throw ConfigError.invalid("No display available.") }
             let sameWindow = lastWindow.map { old in driver.target.map { CFEqual(old,$0.element) } ?? false } ?? false
             let sameFrame = driver.frame().flatMap { current in lastAppliedFrame.map { abs(current.minX-$0.minX)<1 && abs(current.minY-$0.minY)<1 && abs(current.width-$0.width)<1 && abs(current.height-$0.height)<1 } } ?? false
             if config.cycleScreens && (global || config.keepOpen), lastShortcut == shortcut.id, sameWindow, sameFrame,
                let i = NSScreen.screens.firstIndex(of:screen), NSScreen.screens.count > 1 { screen = NSScreen.screens[(i+1)%NSScreen.screens.count] }
-            if place(shortcut.selection,on:screen,shift:shift) {
-                lastShortcut = shortcut.id; lastWindow = driver.target?.element; lastAppliedFrame = driver.frame()
-            }
+            place(shortcut.selection, on: screen, shift: shift, shortcutID: shortcut.id)
         } catch { reportPlacementError(error) }
     }
-    @discardableResult func place(_ selection: GridSelection,on screen:NSScreen,shift:Bool) -> Bool {
+    func place(_ selection: GridSelection, on screen: NSScreen, shift: Bool, shortcutID: UUID? = nil) {
+        placement?.cancel()
         do {
             if driver.target == nil { try driver.capture() }
-            guard let frame = Geometry.frame(for:selection,in:WindowDriver.visibleFrame(screen),margins:config.margins) else { throw ConfigError.invalid("Margins leave no room for this selection.") }
-            let actual = try driver.apply(frame)
-            let constrained = abs(actual.minX-frame.minX)>1 || abs(actual.minY-frame.minY)>1 || abs(actual.width-frame.width)>1 || abs(actual.height-frame.height)>1
-            message = constrained ? "The application constrained this window’s size or position." : ""
-            if constrained {
-                grids.forEach { $0.cancel() }
-                if panels.isEmpty { presentTilePanels(captureTarget: false) }
-                updatePanelStatus(message)
-            } else if config.keepOpen == shift {
-                dismiss()
-            } else {
-                grids.forEach { $0.cancel() }
-                updatePanelStatus(nil)
+            guard let frame = Geometry.frame(for: selection, in: WindowDriver.visibleFrame(screen),
+                                             margins: config.margins) else {
+                throw ConfigError.invalid("Margins leave no room for this selection.")
             }
-            return true
-        } catch { reportPlacementError(error); return false }
+            placement = Task { @MainActor [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                do {
+                    let actual = try await driver.apply(frame)
+                    guard !Task.isCancelled else { return }
+                    placement = nil
+                    lastShortcut = shortcutID
+                    lastWindow = driver.target?.element
+                    lastAppliedFrame = actual
+                    message = actual == frame ? "" : "The application constrained this window’s size or position."
+                    if actual != frame {
+                        grids.forEach { $0.cancel() }
+                        if panels.isEmpty { presentTilePanels(captureTarget: false) }
+                        updatePanelStatus(message)
+                    } else if config.keepOpen == shift {
+                        dismiss()
+                    } else {
+                        grids.forEach { $0.cancel() }
+                        updatePanelStatus(nil)
+                    }
+                } catch {
+                    if !Task.isCancelled { reportPlacementError(error) }
+                }
+            }
+        } catch { reportPlacementError(error) }
     }
     func importDivvy() {
         do {

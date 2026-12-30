@@ -250,6 +250,7 @@ struct SettingsView: View {
             Text("Diagnostics").font(.headline)
             Text("Open OpenTileFixture.app from the build folder. This empty test window records its frame locally. The acceptance check applies each saved placement through OpenTile’s real window driver, verifies it, and restores the original frame.").font(.callout).foregroundStyle(.secondary)
             Button("Validate placements on test fixture") { app.validateFixture() }
+                .disabled(app.validatingFixture)
             Text("Compare another window")
             Text("Inspect saves the focused window’s current frame. After a Divvy placement, inspect again to measure the result. Restore returns the first inspected window to its original frame. Reports contain coordinates only.").font(.callout).foregroundStyle(.secondary)
             HStack { Button("Inspect active window") { app.inspectActiveWindow() }; Button("Restore inspected window") { app.restoreObservedWindow() } }

@@ -4,11 +4,20 @@ import OpenTileCore
 extension AppController {
     /// Live acceptance run against the dedicated empty fixture only. Uses the production AX driver.
     func validateFixture() {
+        guard !validatingFixture else { return }
+        validatingFixture = true
+        Task { @MainActor in
+            defer { validatingFixture = false }
+            await validateFixtureFrames()
+        }
+    }
+
+    @MainActor
+    private func validateFixtureFrames() async {
         guard let fixtureApp = NSRunningApplication.runningApplications(withBundleIdentifier:"org.opentile.fixture").first else {
             message = "Open build/OpenTileFixture.app before running live validation."; return
         }
-        let originalTarget = driver.target
-        defer { driver.target = originalTarget }
+        let driver = WindowDriver()
         let application = AXUIElementCreateApplication(fixtureApp.processIdentifier)
         var value: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value)
@@ -25,23 +34,35 @@ extension AppController {
               }) else { message = "Could not read the fixture window. Check access in \(WindowDriver.permissionPath)."; return }
         driver.target = ManagedWindow(element:window,app:fixtureApp)
         guard let originalFrame = driver.frame(), let screen = driver.screen() else { message = "Could not read fixture frame."; return }
-        defer { _ = try? driver.apply(originalFrame) }
+
         var results: [[String:Any]] = []
-        for shortcut in config.shortcuts {
+        let shortcuts = config.shortcuts
+        for (index, shortcut) in shortcuts.enumerated() {
+            message = "Checking placement \(index + 1) of \(shortcuts.count)…"
             do {
                 guard let expected = Geometry.frame(for:shortcut.selection,in:WindowDriver.visibleFrame(screen),margins:config.margins) else { throw ConfigError.invalid("Invalid geometry") }
-                let actual = try driver.apply(expected)
+                _ = try await driver.apply(expected)
+                try await Task.sleep(nanoseconds: 250_000_000)
+                guard let actual = driver.frame() else { throw ConfigError.invalid("Could not read the settled frame.") }
                 let passed = abs(expected.minX-actual.minX)<1 && abs(expected.minY-actual.minY)<1 && abs(expected.width-actual.width)<1 && abs(expected.height-actual.height)<1
                 results.append(["keyCode":shortcut.binding.keyCode,"passed":passed,"expected":[expected.minX,expected.minY,expected.width,expected.height],"actual":[actual.minX,actual.minY,actual.width,actual.height]])
             } catch { results.append(["keyCode":shortcut.binding.keyCode,"passed":false,"error":error.localizedDescription]) }
         }
+        var restored = false
+        do {
+            let frame = try await driver.apply(originalFrame)
+            restored = frame == originalFrame
+        } catch {
+            restored = false
+        }
         let passed = results.filter { $0["passed"] as? Bool == true }.count
-        let report: [String:Any] = ["date":ISO8601DateFormatter().string(from:Date()),"kind":"production AX driver acceptance; Divvy parity requires baseline comparison", "passed":passed,"total":results.count,"results":results]
+        let report: [String:Any] = ["date":ISO8601DateFormatter().string(from:Date()),"kind":"production AX driver acceptance; Divvy parity requires baseline comparison", "restored":restored,"passed":passed,"total":results.count,"results":results]
         do {
             let output = configURL.deletingLastPathComponent().appendingPathComponent("validation.json")
             try FileManager.default.createDirectory(at:output.deletingLastPathComponent(),withIntermediateDirectories:true)
             try JSONSerialization.data(withJSONObject:report,options:[.prettyPrinted,.sortedKeys]).write(to:output,options:.atomic)
-            message = "Live AX validation: \(passed)/\(results.count) placements passed. Report: \(output.path)"
+            let restoration = restored ? "Original frame restored." : "Could not restore the original frame."
+            message = "Live validation: \(passed)/\(results.count) placements passed. \(restoration)"
         } catch { message = "Validation completed \(passed)/\(results.count), but report failed: \(error.localizedDescription)" }
     }
 }
@@ -61,8 +82,16 @@ extension AppController {
     }
     func restoreObservedWindow() {
         guard let observedWindow, let observedFrame else { message = "Inspect a window before restoring it."; return }
-        let previous = driver.target; driver.target = observedWindow; defer { driver.target = previous }
-        do { _ = try driver.apply(observedFrame); message = "Restored the inspected window’s original frame."; self.observedWindow = nil; self.observedFrame = nil }
-        catch { message = error.localizedDescription }
+        let driver = WindowDriver()
+        driver.target = observedWindow
+        Task { @MainActor in
+            do {
+                let restored = try await driver.apply(observedFrame)
+                guard restored == observedFrame else { throw ConfigError.invalid("The window did not return to its original frame.") }
+                message = "Restored the inspected window’s original frame."
+                self.observedWindow = nil
+                self.observedFrame = nil
+            } catch { message = error.localizedDescription }
+        }
     }
 }
