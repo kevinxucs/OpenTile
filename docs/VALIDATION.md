@@ -4,6 +4,12 @@ Environment: macOS 27.2 (26B123), Apple Silicon, Xcode 27.2, Swift 6.4.2. One at
 
 ## Completed
 
+### Live keyboard and placement checks on macOS 27.3.1
+
+On a single display with usable bounds (61, 33, 1451, 949), Option–Space followed by V, E, then V produced the expected frames on the first press each time. The fixture recorded (142, 86, 1290, 844), (61, 33, 726, 475), then (142, 86, 1290, 844). The diagnostic restored the starting frame and matched 19 of 20 saved placements. The mixed resize from a wide, short window to a narrower, taller one stopped 52 points short of the requested height.
+
+The subsequent driver revision shrinks only the dimensions that need room, moves the window, then grows it. All 20 automated tests passed. Live verification of this revision requires a grant for the rebuilt app. The earlier result applies to the preceding build. These checks compare OpenTile with its requested frames. Divvy measurements are still pending.
+
 ### Activation, Dock behavior and icon update
 
 - `./scripts/test.sh` with access to the macOS display session: **19 tests passed, zero failures, zero skips** (12 core tests plus 7 native AppKit regression tests). In a sandbox without a display connection the 7 AppKit checks skip explicitly.
